@@ -18,9 +18,7 @@ def main():
     try:
         sv.setup(**{"tabs.groups": True}); sv.launch()
         tab = sv.page("before-file")
-        # Under the home folder, so the ~/ spelling is tried too, and out of
-        # the checkout: a page in a folder of /private/tmp, where a worktree
-        # often is, never finishes loading, which isn't what is tested here.
+        # Under the home folder, so the ~/ spelling is tried too.
         with tempfile.TemporaryDirectory(dir=Path.home() / "Library" / "Caches") as directory:
             folder = Path(directory)
             file = folder / "résumé #1? 100%.html"
@@ -99,6 +97,20 @@ def main():
                 t.ok("the restored file has its content", "Local fixture" in page["text"], page)
                 style = sv.cmd({"do": "eval", "id": restored["id"], "js": "getComputedStyle(document.body).color"})
                 t.ok("the restored file can still read its adjacent stylesheet", style["value"] == "rgb(12, 34, 56)", style)
+        # Files under /private/tmp (as macOS passes for `open /tmp/...` and
+        # worktrees there) must load with their assets instead of staying blank.
+        with tempfile.TemporaryDirectory(dir="/private/tmp") as ptmp:
+            folder = Path(ptmp)
+            page_file = folder / "page.html"
+            page_file.write_text('<!doctype html><link rel="stylesheet" href="style.css"><p>Private tmp fixture</p>')
+            (folder / "style.css").write_text("body { color: rgb(34, 56, 78); }")
+            opened = sv.sp("open", url=page_file.as_uri())["resultID"]
+            loaded = sv.cmd({"do": "wait", "id": opened})
+            t.ok("/private/tmp file finishes loading", not loaded.get("loading") and not loaded.get("failure"), loaded)
+            page = sv.cmd({"do": "text", "id": opened})
+            t.ok("/private/tmp file has its content", "Private tmp fixture" in page["text"], page)
+            style = sv.cmd({"do": "eval", "id": opened, "js": "getComputedStyle(document.body).color"})
+            t.ok("/private/tmp file reads its adjacent stylesheet", style["value"] == "rgb(34, 56, 78)", style)
     finally:
         t.done(); sv.finish()
     return bool(t.failed)
