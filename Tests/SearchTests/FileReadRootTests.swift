@@ -56,4 +56,42 @@ final class FileReadRootTests: XCTestCase {
         XCTAssertTrue(WKWebView.isVolume(URL(fileURLWithPath: "/")))
         XCTAssertFalse(WKWebView.isVolume(home))
     }
+
+    /// Launch Services resolves /tmp to /private/tmp and /var to /private/var
+    /// before handing a file to Search; the read-access folder must keep that
+    /// spelling so WebKit doesn't reject the file as outside the sandbox.
+    func testPrivatePathsKeepTheirSpelling() throws {
+        let scratch = URL(fileURLWithPath: "/private/tmp/search-readaccess-\(UUID().uuidString)")
+        let nested = scratch.appendingPathComponent("site/lessons")
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+
+        let privateNested = nested.appendingPathComponent("page.html")
+        try "<p>ok</p>".write(to: privateNested, atomically: true, encoding: .utf8)
+
+        let access = WKWebView.readAccess(for: privateNested, home: home)
+        XCTAssertEqual(access.path, scratch.appendingPathComponent("site").path)
+        XCTAssertTrue(privateNested.path.hasPrefix(access.path + "/"))
+
+        for path in ["/private/tmp/page.html", "/private/etc/hosts", "/tmp/page.html",
+                     "/private/var/folders/aa/bb/T/page.html"] {
+            let file = URL(fileURLWithPath: path)
+            let allowed = WKWebView.readAccess(for: file, home: home)
+            XCTAssertTrue(file.path.hasPrefix(allowed.path + "/"), "\(file.path) not under \(allowed.path)")
+        }
+    }
+
+    func testWideFoldersReadOnlyTheFile() throws {
+        let inHome = home.appendingPathComponent("page.html")
+        XCTAssertEqual(WKWebView.readAccess(for: inHome, home: home).path, inHome.path)
+
+        let withQuery = try XCTUnwrap(URL(string: inHome.absoluteString + "?a=1#sec"))
+        XCTAssertEqual(WKWebView.readAccess(for: withQuery, home: home).path, inHome.path)
+        XCTAssertNil(WKWebView.readAccess(for: withQuery, home: home).query)
+
+        for path in ["/page.html", "/Volumes/Disk/page.html"] {
+            let file = URL(fileURLWithPath: path)
+            XCTAssertEqual(WKWebView.readAccess(for: file, home: home).path, file.path)
+        }
+    }
 }

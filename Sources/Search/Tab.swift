@@ -4062,19 +4062,33 @@ extension WKWebView {
     /// Mac's browser, opened a tab that stayed empty.
     func open(_ url: URL) {
         if url.isFileURL {
-            // Its folder, for the pictures and styles beside it — unless the
-            // folder is the home folder, the disk or a volume, where the
-            // file alone is what was opened.
-            let folder = url.deletingLastPathComponent().standardizedFileURL
-            let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL
-            let tooWide = folder == home || ["/", "/Users", "/Volumes"].contains(folder.path)
-                || folder.deletingLastPathComponent().path == "/Volumes"
-                || WKWebView.sameItem(folder, home) || WKWebView.sameItem(folder, URL(fileURLWithPath: "/Users"))
-                || WKWebView.isVolume(folder)
-            loadFileURL(url, allowingReadAccessTo: tooWide ? url : WKWebView.readRoot(folder, home: home))
+            loadFileURL(url, allowingReadAccessTo: WKWebView.readAccess(for: url))
         } else {
             load(URLRequest(url: url))
         }
+    }
+
+    /// What a local file may read from: its folder, or up to two folders above
+    /// it for a static site's assets (readRoot), unless the folder is the home
+    /// folder, the disk or a volume, where the file alone is what was opened.
+    ///
+    /// Kept spelled the way `url` spells it: `standardizedFileURL` drops the
+    /// `/private` of `/private/tmp`, `/private/var` and `/private/etc`, and
+    /// WebKit compares the two prefixes as written, silently refusing the load
+    /// as outside the sandbox when they disagree.
+    static func readAccess(
+        for url: URL,
+        home: URL = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL
+    ) -> URL {
+        let file = URL(fileURLWithPath: url.path).standardized
+        let folder = file.deletingLastPathComponent()
+        let plain = folder.standardizedFileURL
+        let stdHome = home.standardizedFileURL
+        let tooWide = plain == stdHome || ["/", "/Users", "/Volumes"].contains(plain.path)
+            || plain.deletingLastPathComponent().path == "/Volumes"
+            || sameItem(folder, stdHome) || sameItem(folder, URL(fileURLWithPath: "/Users"))
+            || isVolume(folder)
+        return tooWide ? file : readRoot(folder, home: stdHome)
     }
 
     /// A static site's pages in a folder of their own reach for their
@@ -4101,7 +4115,7 @@ extension WKWebView {
         }
         var root = folder
         for _ in 0..<2 {
-            let up = root.deletingLastPathComponent().standardizedFileURL
+            let up = root.deletingLastPathComponent().standardized
             guard up.path != root.path, !broad(up) else { break }
             root = up
         }
